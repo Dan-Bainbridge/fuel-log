@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0b1120">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Fuel Log">
+    <meta name="description" content="Snap-and-log nutrition tracker & adaptive TDEE feed for AI Running Coach">
+    <title>Fuel Log — Running Coach Nutrition</title>
+    <link rel="manifest" href="manifest.json">
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+    <!-- ═══ SNAP & LOG TAB ════════════════════════════════════════════ -->
+    <main id="page-snap" class="page active">
+
+        <!-- Header + Compact Morning Weigh-in -->
+        <header class="top-header">
+            <div class="title-row">
+                <h1>Fuel Log</h1>
+                <button class="icon-pill" id="refresh-btn" onclick="refreshSummary(true)" title="Sync now">↻</button>
+            </div>
+
+            <!-- Morning Weigh-in: Quick Input (auto-collapses once logged today) -->
+            <div class="weighin-card" id="weighin-input-row">
+                <span class="weighin-label">⚖️ Morning kg</span>
+                <input type="number" id="weight-input" inputmode="decimal" step="0.1" min="35" max="200" placeholder="73.1" autocomplete="off">
+                <button class="weighin-btn" id="weight-save-btn" onclick="handleLogWeight()">Log</button>
+            </div>
+
+            <!-- Morning Weigh-in: Compact Logged Badge -->
+            <button class="weighin-pill hidden" id="weighin-logged-pill" onclick="toggleWeightEdit()">
+                <span id="weighin-pill-text">⚖️ — kg</span>
+                <span class="pill-edit-hint">Edit</span>
+            </button>
+        </header>
+
+        <!-- Setup Prompt Banner (shown until API URL + secret configured) -->
+        <div class="setup-banner hidden" id="setup-banner" onclick="showPage('setup')">
+            <span>⚙️ Tap <strong>Setup</strong> to paste your Apps Script URL &amp; token</span>
+            <span>→</span>
+        </div>
+
+        <!-- Today's Macro Anchors -->
+        <section class="anchors-card">
+            <div class="kcal-row">
+                <div>
+                    <span class="kcal-val" id="tot-kcal">0</span>
+                    <span class="kcal-cap">/ <span id="cap-kcal">2000</span> kcal</span>
+                </div>
+                <span class="kcal-rem" id="rem-kcal">2000 left</span>
+            </div>
+            <div class="bar-track"><div class="bar-fill kcal-fill" id="bar-kcal" style="width:0%"></div></div>
+
+            <div class="macro-grid">
+                <div class="macro-cell">
+                    <div class="macro-head">
+                        <span class="macro-name">Protein</span>
+                        <span class="macro-nums"><strong id="tot-p">0</strong>/<span id="cap-p">150</span>g</span>
+                    </div>
+                    <div class="bar-track mini"><div class="bar-fill p-fill" id="bar-p" style="width:0%"></div></div>
+                </div>
+                <div class="macro-cell">
+                    <div class="macro-head">
+                        <span class="macro-name">Carbs</span>
+                        <span class="macro-nums"><strong id="tot-c">0</strong>/<span id="cap-c">200</span>g</span>
+                    </div>
+                    <div class="bar-track mini"><div class="bar-fill c-fill" id="bar-c" style="width:0%"></div></div>
+                </div>
+                <div class="macro-cell">
+                    <div class="macro-head">
+                        <span class="macro-name">Fat</span>
+                        <span class="macro-nums"><strong id="tot-f">0</strong>g</span>
+                    </div>
+                    <div class="bar-track mini"><div class="bar-fill f-fill" id="bar-f" style="width:0%"></div></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Primary Snap-and-Log Card -->
+        <section class="capture-card">
+            <!-- Hidden native camera + gallery file inputs -->
+            <input type="file" id="camera-input" accept="image/*" capture="environment" class="sr-only" onchange="handlePhotoSelected(event)">
+            <input type="file" id="gallery-input" accept="image/*" class="sr-only" onchange="handlePhotoSelected(event)">
+
+            <!-- Snap Button / Photo Preview Area -->
+            <div id="snap-empty-state" class="snap-controls">
+                <label for="camera-input" class="snap-primary-btn">
+                    <span class="snap-icon">📷</span>
+                    <span class="snap-text">
+                        <strong>Snap Meal</strong>
+                        <small>Camera capture · auto-resized</small>
+                    </span>
+                </label>
+                <label for="gallery-input" class="gallery-btn" title="Choose existing photo">🖼️ Gallery</label>
+            </div>
+
+            <div id="photo-preview-wrap" class="photo-preview-wrap hidden">
+                <img id="photo-preview-img" alt="Meal preview">
+                <div class="photo-preview-bar">
+                    <span id="photo-meta">Ready</span>
+                    <div class="photo-actions">
+                        <label for="camera-input" class="chip-btn">Retake</label>
+                        <button type="button" class="chip-btn danger" onclick="clearPhoto()">✕</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 1-Line Context Note -->
+            <div class="note-row">
+                <input
+                    type="text"
+                    id="meal-note"
+                    placeholder="Optional note (e.g. 1 tbsp olive oil, bowl = 420g) — or type meal"
+                    autocomplete="off"
+                    enterkeyhint="done"
+                >
+            </div>
+
+            <!-- Fast Helper Chips + Timestamp Pill -->
+            <div class="quick-chips">
+                <button type="button" class="q-chip" onclick="appendNote('1 tbsp olive oil')">+1 tbsp oil</button>
+                <button type="button" class="q-chip" onclick="appendNote('bowl on scale = g')">+scale g</button>
+                <button type="button" class="q-chip" onclick="appendNote('air-fried, no oil')">no oil</button>
+                <button type="button" class="q-chip time-chip" id="time-chip" onclick="toggleTimePicker()">🕒 Now</button>
+            </div>
+
+            <!-- Collapsible Timestamp Override -->
+            <div id="time-picker-row" class="time-picker-row hidden">
+                <label for="meal-time">Meal time:</label>
+                <input type="datetime-local" id="meal-time" onchange="onCustomTimeChange()">
+                <button type="button" class="chip-btn" onclick="resetMealTime()">Now</button>
+            </div>
+
+            <!-- Submit Button -->
+            <button type="button" class="log-submit-btn" id="log-meal-btn" onclick="handleAnalyzeAndLog()">
+                ⚡ Analyze &amp; Log
+            </button>
+        </section>
+
+        <!-- Instant Result / Undo / Edit Card -->
+        <section class="result-card hidden" id="last-logged-card">
+            <div class="result-head">
+                <span class="result-badge" id="res-badge">✓ Logged</span>
+                <span class="result-time" id="res-time"></span>
+            </div>
+            <div class="result-meal" id="res-meal"></div>
+            <div class="result-macros" id="res-macros"></div>
+            <div class="result-reasoning" id="res-reasoning"></div>
+            <div class="result-actions">
+                <button type="button" class="action-btn" onclick="openEditModal(lastLoggedEntry)">✏️ Edit</button>
+                <button type="button" class="action-btn danger" onclick="handleDeleteMeal(lastLoggedEntry?.id, true)">↩️ Undo</button>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ═══ LOG & 7-DAY TREND TAB ═════════════════════════════════════ -->
+    <main id="page-log" class="page">
+        <header class="top-header">
+            <div class="title-row">
+                <h1>Today &amp; 7d Trend</h1>
+                <button class="icon-pill" onclick="openManualAddModal()" title="Manual macro entry">+ Manual</button>
+            </div>
+        </header>
+
+        <!-- Today's Meals -->
+        <section class="section-block">
+            <div class="section-label">Today's Meals (<span id="today-meal-count">0</span>)</div>
+            <div id="today-meals-list" class="meals-list">
+                <div class="empty-msg">No meals logged today yet.</div>
+            </div>
+        </section>
+
+        <!-- 7-Day Rolling Weight & Intake Summary -->
+        <section class="section-block">
+            <div class="section-label">Last 7 Days</div>
+            <div class="trend-summary" id="weight-trend-summary">
+                7d rolling weight: <strong>—</strong>
+            </div>
+            <div class="table-wrap">
+                <table class="trend-table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>kcal</th>
+                            <th>P</th>
+                            <th>C</th>
+                            <th>kg</th>
+                        </tr>
+                    </thead>
+                    <tbody id="trend-tbody">
+                        <tr><td colspan="5" class="empty-cell">Sync to load 7-day history</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </main>
+
+    <!-- ═══ SETUP TAB ═════════════════════════════════════════════════ -->
+    <main id="page-setup" class="page">
+        <header class="top-header">
+            <h1>Setup</h1>
+            <p class="subtitle">Saved locally on this phone · zero OAuth popups</p>
+        </header>
+
+        <section class="settings-card">
+            <div class="settings-title">Backend Connection (Google Apps Script)</div>
+
+            <div class="field-group">
+                <label for="cfg-url">Apps Script Web App URL</label>
+                <input type="url" id="cfg-url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" spellcheck="false">
+            </div>
+
+            <div class="field-group">
+                <label for="cfg-token">Personal Secret Token (APP_SECRET)</label>
+                <input type="password" id="cfg-token" placeholder="Paste APP_SECRET from initialSetup() logs" autocomplete="off" spellcheck="false">
+            </div>
+
+            <div class="btn-row">
+                <button type="button" class="save-btn" onclick="saveConnectionSettings()">Save Connection</button>
+                <button type="button" class="secondary-btn" id="test-conn-btn" onclick="testConnection()">Test</button>
+            </div>
+            <div id="conn-status" class="conn-status hidden"></div>
+        </section>
+
+        <section class="settings-card">
+            <div class="settings-title">Daily Nutrition Anchors</div>
+            <div class="anchor-inputs">
+                <div class="field-group">
+                    <label for="cfg-kcal">Calorie Ceiling</label>
+                    <input type="number" id="cfg-kcal" inputmode="numeric" placeholder="2000">
+                </div>
+                <div class="field-group">
+                    <label for="cfg-protein">Protein Floor (g)</label>
+                    <input type="number" id="cfg-protein" inputmode="numeric" placeholder="150">
+                </div>
+                <div class="field-group">
+                    <label for="cfg-carbs">Carb Target (g)</label>
+                    <input type="number" id="cfg-carbs" inputmode="numeric" placeholder="200">
+                </div>
+            </div>
+            <button type="button" class="secondary-btn full" id="save-anchors-btn" onclick="saveMacroAnchors()">Update Anchors in Sheet</button>
+        </section>
+    </main>
+
+    <!-- ═══ EDIT / MANUAL ENTRY MODAL ═════════════════════════════════ -->
+    <div id="edit-modal" class="modal hidden" role="dialog" aria-modal="true">
+        <div class="modal-backdrop" onclick="closeEditModal()"></div>
+        <div class="modal-sheet">
+            <div class="modal-header">
+                <h2 id="modal-title">Edit Meal</h2>
+                <button type="button" class="icon-pill" onclick="closeEditModal()">✕</button>
+            </div>
+
+            <input type="hidden" id="edit-id">
+            <div class="field-group">
+                <label for="edit-meal">Meal</label>
+                <input type="text" id="edit-meal" placeholder="e.g. Chicken, rice, peas">
+            </div>
+
+            <div class="macro-edit-grid">
+                <div class="field-group">
+                    <label for="edit-kcal">kcal</label>
+                    <input type="number" id="edit-kcal" inputmode="numeric">
+                </div>
+                <div class="field-group">
+                    <label for="edit-p">Protein (g)</label>
+                    <input type="number" id="edit-p" inputmode="numeric">
+                </div>
+                <div class="field-group">
+                    <label for="edit-c">Carbs (g)</label>
+                    <input type="number" id="edit-c" inputmode="numeric">
+                </div>
+                <div class="field-group">
+                    <label for="edit-f">Fat (g)</label>
+                    <input type="number" id="edit-f" inputmode="numeric">
+                </div>
+            </div>
+
+            <div class="field-group">
+                <label for="edit-time">Timestamp</label>
+                <input type="datetime-local" id="edit-time">
+            </div>
+
+            <div class="field-group">
+                <label for="edit-notes">Notes</label>
+                <input type="text" id="edit-notes" placeholder="Optional note">
+            </div>
+
+            <div class="btn-row">
+                <button type="button" class="save-btn" id="modal-save-btn" onclick="handleSaveModal()">Save</button>
+                <button type="button" class="secondary-btn danger hidden" id="modal-del-btn" onclick="handleDeleteFromModal()">Delete</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══ BOTTOM NAV ════════════════════════════════════════════════ -->
+    <nav class="bottom-nav">
+        <button class="nav-btn active" id="nav-snap" onclick="showPage('snap')">
+            <span class="nav-icon">📷</span>
+            <span>Snap</span>
+        </button>
+        <button class="nav-btn" id="nav-log" onclick="showPage('log')">
+            <span class="nav-icon">📊</span>
+            <span>Log</span>
+        </button>
+        <button class="nav-btn" id="nav-setup" onclick="showPage('setup')">
+            <span class="nav-icon">⚙️</span>
+            <span>Setup</span>
+        </button>
+    </nav>
+
+    <div class="toast" id="toast"></div>
+    <script src="app.js"></script>
+</body>
+</html>

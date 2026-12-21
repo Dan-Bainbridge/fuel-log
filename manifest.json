@@ -1,0 +1,20 @@
+{
+  "name": "Fuel Log — Running Coach Nutrition",
+  "short_name": "Fuel Log",
+  "description": "Snap-and-log meal macro logger & morning weigh-in for AI Running Coach",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "categories": ["health", "fitness"],
+  "icons": [
+    {
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'><rect width='192' height='192' rx='36' fill='%230b1120'/><text x='96' y='128' font-size='96' text-anchor='middle'>🥗</text></svg>",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
