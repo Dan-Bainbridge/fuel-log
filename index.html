@@ -140,6 +140,12 @@
             <button type="button" class="log-submit-btn" id="log-meal-btn" onclick="handleAnalyzeAndLog()">
                 ⚡ Analyze &amp; Log
             </button>
+
+            <!-- Persistent Inline Error Banner (never disappears silently) -->
+            <div id="capture-error" class="capture-error hidden" role="alert">
+                <span id="capture-error-text"></span>
+                <button type="button" class="chip-btn" onclick="handleAnalyzeAndLog()">↻ Retry</button>
+            </div>
         </section>
 
         <!-- Instant Result / Undo / Edit Card -->

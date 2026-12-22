@@ -3,7 +3,7 @@
  * Caches static app shell for instant home-screen launch; always hits network for Apps Script API.
  */
 
-const CACHE = 'fuel-log-v1';
+const CACHE = 'fuel-log-v2';
 const SHELL = [
     './',
     './index.html',

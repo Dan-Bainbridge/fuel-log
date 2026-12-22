@@ -107,33 +107,63 @@ function fmtShortDate(dateStr) {
 
 // ─── API Client (CORS-Safe text/plain POST to Apps Script) ───────────────────
 
-async function apiGet(action, params = {}) {
+async function apiGet(action, params = {}, timeoutMs = 18000) {
     if (!isConfigured()) throw new Error('Configure Apps Script URL & token in Setup first.');
     const qs = new URLSearchParams({ token: conn.token, action, ...params });
     const sep = conn.apiUrl.includes('?') ? '&' : '?';
-    const res = await fetch(`${conn.apiUrl}${sep}${qs.toString()}`, {
-        method: 'GET',
-        redirect: 'follow',
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'Request failed');
-    return data;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+        const res = await fetch(`${conn.apiUrl}${sep}${qs.toString()}`, {
+            method: 'GET',
+            redirect: 'follow',
+            signal: ctrl.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        let data;
+        try { data = JSON.parse(text); } catch (_) {
+            throw new Error('Server returned non-JSON (check Apps Script deployment access = Anyone).');
+        }
+        if (!data.ok) throw new Error(data.error || 'Request failed');
+        return data;
+    } catch (err) {
+        if (err.name === 'AbortError') throw new Error('Sync timed out — tap ↻ to retry.');
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
-async function apiPost(action, payload = {}) {
+async function apiPost(action, payload = {}, timeoutMs = 30000) {
     if (!isConfigured()) throw new Error('Configure Apps Script URL & token in Setup first.');
     const body = JSON.stringify({ token: conn.token, action, ...payload });
-    const res = await fetch(conn.apiUrl, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || 'Request failed');
-    return data;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+        const res = await fetch(conn.apiUrl, {
+            method: 'POST',
+            redirect: 'follow',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body,
+            signal: ctrl.signal,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        let data;
+        try { data = JSON.parse(text); } catch (_) {
+            throw new Error('Unexpected server response — please tap Retry.');
+        }
+        if (!data.ok) throw new Error(data.error || 'Request failed');
+        return data;
+    } catch (err) {
+        if (err.name === 'AbortError') {
+            throw new Error('Timed out after 30s (Gemini busy) — photo kept, tap Retry.');
+        }
+        throw err;
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 // ─── Summary Sync & UI Rendering ─────────────────────────────────────────────
@@ -152,9 +182,11 @@ async function refreshSummary(showFeedback = false) {
     const btn = document.getElementById('refresh-btn');
     btn.disabled = true;
     try {
-        const res = await apiGet('summary', { date: localDateStr() });
+        const params = { date: localDateStr() };
+        if (showFeedback) params.sync_weights = '1';
+        const res = await apiGet('summary', params, 22000);
         applySummary(res.summary);
-        if (showFeedback) showToast('Synced ✓');
+        if (showFeedback) showToast('Synced (meals + scale weight) ✓');
     } catch (err) {
         if (showFeedback) showToast('Sync failed: ' + err.message, 4000);
     } finally {
@@ -288,9 +320,11 @@ function renderSummary(s) {
 async function handlePhotoSelected(event) {
     const file = event.target.files && event.target.files[0];
     if (!file) return;
+    hideCaptureError();
 
     try {
-        const resized = await compressImageToJpeg(file, 1024, 0.78);
+        // 768px @ 0.68 cuts upload payload ~65% (~35-70 KB) for much faster mobile Vision parsing
+        const resized = await compressImageToJpeg(file, 768, 0.68);
         pendingPhoto = resized;
 
         document.getElementById('photo-preview-img').src = resized.dataUrl;
@@ -301,10 +335,19 @@ async function handlePhotoSelected(event) {
         // Focus note box gently so user can drop a 1-line note or immediately hit Log
         document.getElementById('meal-note').focus();
     } catch (err) {
-        showToast('Could not read photo: ' + err.message, 3500);
+        showCaptureError('Could not read photo: ' + err.message);
     } finally {
         event.target.value = '';
     }
+}
+
+function showCaptureError(msg) {
+    document.getElementById('capture-error-text').textContent = '⚠️ ' + msg;
+    document.getElementById('capture-error').classList.remove('hidden');
+}
+
+function hideCaptureError() {
+    document.getElementById('capture-error').classList.add('hidden');
 }
 
 function clearPhoto() {
@@ -387,15 +430,22 @@ async function handleAnalyzeAndLog() {
         return;
     }
 
+    hideCaptureError();
     const note = document.getElementById('meal-note').value.trim();
     if (!pendingPhoto && !note) {
-        showToast('Snap a meal photo or type a quick note first');
+        showCaptureError('Snap a meal photo or type a quick note first.');
         return;
     }
 
     const btn = document.getElementById('log-meal-btn');
     btn.disabled = true;
-    btn.textContent = pendingPhoto ? '⏳ Analyzing photo…' : '⏳ Estimating macros…';
+    const baseLabel = pendingPhoto ? '⏳ Analyzing photo' : '⏳ Estimating macros';
+    let elapsed = 0;
+    btn.textContent = `${baseLabel}…`;
+    const tick = setInterval(() => {
+        elapsed += 1;
+        btn.textContent = `${baseLabel}… (${elapsed}s)`;
+    }, 1000);
 
     try {
         const ts = customTimestamp || new Date().toISOString();
@@ -408,7 +458,7 @@ async function handleAnalyzeAndLog() {
             auto_analyze: true,
             timestamp:    ts,
             local_date:   dtLocal,
-        });
+        }, 30000);
 
         // Clear capture UI for next meal
         clearPhoto();
@@ -420,8 +470,11 @@ async function handleAnalyzeAndLog() {
         showToast(`Logged ${res.entry.calories} kcal ✓`);
 
     } catch (err) {
-        showToast('Log failed: ' + err.message, 4500);
+        // Keep photo & note intact so user can tap Retry without retaking the photo
+        showCaptureError(err.message || 'Unknown error — tap Retry.');
+        showToast('Parse failed — see error below', 3500);
     } finally {
+        clearInterval(tick);
         btn.disabled = false;
         btn.textContent = '⚡ Analyze & Log';
     }
