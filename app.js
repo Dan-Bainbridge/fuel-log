@@ -16,6 +16,7 @@ let pendingPhoto = null;   // { base64, mimeType, kb, width, height }
 let customTimestamp = null; // ISO string if overridden
 let lastLoggedEntry = null;
 let editingWeight = false;
+let lastSyncAtMs = 0;
 
 // ─── Init ────────────────────────────────────────────────────────────────────
 
@@ -29,6 +30,18 @@ document.addEventListener('DOMContentLoaded', () => {
         refreshSummary(false);
     } else {
         document.getElementById('setup-banner').classList.remove('hidden');
+    }
+});
+
+// Auto-refresh whenever Android resumes the PWA from background (e.g. next morning or after weigh-in)
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && isConfigured()) {
+        const staleDate = currentSummary && currentSummary.date !== localDateStr();
+        const missingTodayWeight = !currentSummary || !currentSummary.today || currentSummary.today.weight_kg == null;
+        const elapsedMs = Date.now() - lastSyncAtMs;
+        if (staleDate || (missingTodayWeight && elapsedMs > 60000) || elapsedMs > 180000) {
+            refreshSummary(false, missingTodayWeight);
+        }
     }
 });
 
@@ -172,25 +185,35 @@ function loadCachedSummary() {
     try {
         const raw = localStorage.getItem(KEYS.SUMMARY);
         if (raw) {
-            currentSummary = JSON.parse(raw);
-            renderSummary(currentSummary);
+            const cached = JSON.parse(raw);
+            // Don't paint yesterday's totals/weight as if they were today's
+            if (cached && cached.date === localDateStr()) {
+                currentSummary = cached;
+                renderSummary(currentSummary);
+            }
         }
     } catch (_) {}
 }
 
-async function refreshSummary(showFeedback = false) {
+async function refreshSummary(showFeedback = false, forceWeightSync = false) {
     const btn = document.getElementById('refresh-btn');
     btn.disabled = true;
+    btn.textContent = '…';
     try {
         const params = { date: localDateStr() };
-        if (showFeedback) params.sync_weights = '1';
-        const res = await apiGet('summary', params, 22000);
+        if (showFeedback || forceWeightSync) params.sync_weights = '1';
+        const res = await apiGet('summary', params, 30000);
+        lastSyncAtMs = Date.now();
         applySummary(res.summary);
-        if (showFeedback) showToast('Synced (meals + scale weight) ✓');
+        if (showFeedback) {
+            const w = res.summary && res.summary.today ? res.summary.today.weight_kg : null;
+            showToast(w != null ? `Synced ✓ (${w.toFixed(1)} kg)` : 'Synced ✓');
+        }
     } catch (err) {
         if (showFeedback) showToast('Sync failed: ' + err.message, 4000);
     } finally {
         btn.disabled = false;
+        btn.textContent = '↻';
     }
 }
 

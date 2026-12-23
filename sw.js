@@ -1,9 +1,10 @@
 /**
  * Service Worker — Fuel Log PWA
- * Caches static app shell for instant home-screen launch; always hits network for Apps Script API.
+ * Network-first for app shell so GitHub Pages updates appear immediately on next open,
+ * falling back to cache when offline. Always network-only for Apps Script API calls.
  */
 
-const CACHE = 'fuel-log-v2';
+const CACHE = 'fuel-log-v3';
 const SHELL = [
     './',
     './index.html',
@@ -29,20 +30,17 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
     const url = new URL(event.request.url);
     if (event.request.method !== 'GET' || url.hostname !== location.hostname) {
-        return; // Network-only for Apps Script API calls and POSTs
+        return;
     }
     event.respondWith(
-        caches.match(event.request).then(cached => {
-            const networkFetch = fetch(event.request)
-                .then(resp => {
-                    if (resp && resp.ok) {
-                        const clone = resp.clone();
-                        caches.open(CACHE).then(c => c.put(event.request, clone));
-                    }
-                    return resp;
-                })
-                .catch(() => cached);
-            return cached || networkFetch;
-        })
+        fetch(event.request)
+            .then(resp => {
+                if (resp && resp.ok) {
+                    const clone = resp.clone();
+                    caches.open(CACHE).then(c => c.put(event.request, clone));
+                }
+                return resp;
+            })
+            .catch(() => caches.match(event.request))
     );
 });
